@@ -1,0 +1,106 @@
+"""API contract tests for Section 9.1 endpoints."""
+
+from __future__ import annotations
+
+from tests.conftest import login_token
+
+
+def test_health_is_public(test_ctx):
+    client, _ = test_ctx
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+    assert "x-request-id" in r.headers
+
+
+def test_districts_and_validation_errors(test_ctx):
+    client, pw = test_ctx
+    tok = login_token(client, "general@example.com", pw)["access_token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    r = client.get("/api/v1/districts", headers=headers)
+    assert r.status_code == 200
+    assert len(r.json()) == 38
+
+    # Bad district format -> 422
+    r_bad = client.post(
+        "/api/v1/predict/rainfall",
+        json={"district_id": "INVALID", "target_month": "2024-10"},
+        headers=headers,
+    )
+    assert r_bad.status_code == 422
+
+    # Non-existent district ID with valid format -> 404
+    r_404 = client.post(
+        "/api/v1/predict/rainfall",
+        json={"district_id": "TN-99", "target_month": "2024-10"},
+        headers=headers,
+    )
+    assert r_404.status_code == 404
+
+
+def test_predict_endpoints_and_honest_labels(test_ctx):
+    client, pw = test_ctx
+    auth_tok = login_token(client, "authority@example.com", pw)["access_token"]
+    headers = {"Authorization": f"Bearer {auth_tok}"}
+
+    # Rainfall
+    r_rain = client.post(
+        "/api/v1/predict/rainfall",
+        json={"district_id": "TN-03", "target_month": "2024-11"},
+        headers=headers,
+    )
+    assert r_rain.status_code == 200, r_rain.text
+    rain = r_rain.json()
+    assert rain["unit"] == "mm/month"
+    assert rain["model_version"] == "v1.0-mvp"
+    assert rain["data_date"] == "2024-10"
+    assert rain["value"] >= 0.0
+    assert rain["limitation_note"]
+
+    # Drought (must be marked experimental)
+    r_drought = client.post(
+        "/api/v1/predict/drought",
+        json={"district_id": "TN-03", "as_of": "2024-09"},
+        headers=headers,
+    )
+    assert r_drought.status_code == 200, r_drought.text
+    dr = r_drought.json()
+    assert dr["status"] == "experimental"
+    assert "experimental" in dr["label"].lower()
+    assert dr["value"] in ("Low", "Medium", "High")
+
+    # Availability (must report stale reservoir end date 2025-05-08)
+    r_avail = client.post(
+        "/api/v1/predict/availability",
+        json={"system_id": "Mettur", "horizon_days": 7},
+        headers=headers,
+    )
+    assert r_avail.status_code == 200, r_avail.text
+    av = r_avail.json()
+    assert av["unit"] == "MCM"
+    assert av["data_date"] == "2025-05-08"
+    assert av["is_stale"] is True
+    assert "stale" in av["limitation_note"].lower()
+
+    # Demand (must be marked Istanbul proxy and return 7 days)
+    r_dem = client.post(
+        "/api/v1/predict/demand",
+        json={"zone_id": "istanbul_proxy"},
+        headers=headers,
+    )
+    assert r_dem.status_code == 200, r_dem.text
+    dm = r_dem.json()
+    assert "istanbul proxy" in dm["label"].lower()
+    assert len(dm["value"]) == 7
+    assert dm["unit"] == "m3/day"
+
+    # Recommendations
+    r_rec = client.get(
+        "/api/v1/recommendations?district_id=TN-03&system_id=Mettur&agricultural=true",
+        headers=headers,
+    )
+    assert r_rec.status_code == 200, r_rec.text
+    rec = r_rec.json()
+    assert rec["label"] == "Rule-based advice"
+    assert any(c["rule_id"] == "R7" for c in rec["recommendations"])

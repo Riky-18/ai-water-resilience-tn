@@ -1,35 +1,24 @@
-# AI for Water Resilience & Smart Resource Management
+# AI for Water Resilience & Smart Resource Management (MVP)
 
-A decision-support web app for water management in Tamil Nadu (college project, one-day MVP).
+Decision-support web application for Tamil Nadu water management combining four ML pipelines, an explainable rule engine (`R1`–`R7`), and a secured FastAPI backend.
 
-## Planned modules
-1. Rainfall prediction
-2. Drought risk classification (SPI)
-3. Water availability prediction
-4. Water consumption forecasting
-5. Rule-based recommendations
+## Database Note (MVP)
+The MVP backend uses **SQLite via SQLAlchemy** by default (`DATABASE_URL=sqlite:///./water_resilience.db`) for rapid local setup. To switch to **PostgreSQL**, set `DATABASE_URL` in `.env` (for example `postgresql+psycopg://user:password@localhost:5432/water_resilience`).
 
-## Status
-- [x] Project setup
-- [x] Daily weather data download (38 districts, 1981-2025)
-- [ ] ML models
-- [ ] FastAPI backend with login
-- [ ] Streamlit dashboard
-- [ ] Testing
-
-## Tech stack
-Python, Pandas, scikit-learn, XGBoost, FastAPI, Streamlit
-
-## Data source
-NASA POWER daily API. Raw data is not included in this repo.
-
-## Setup (Windows)
-```
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python src/ingestion/fetch_power.py
+## Setup & Run (Backend)
+```powershell
+copy .env.example .env
+# Edit .env and set a strong JWT_SECRET
+.\.venv\Scripts\python.exe scripts\create_admin.py
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload
 ```
 
-## Documentation
-See the `docs/` folder.
+## Testing
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+## Module Caveats
+- **Drought (`m2_drought`)**: Marked **experimental** — balanced weighting improved High-drought recall (`0.1765` vs `0.0000` persistence) on 2020–2025 test data, but macro F1 was slightly below persistence.
+- **Availability (`m3_availability`)**: Uses weekly live storage from `nameissakthi/tn-water-panels` ending `2025-05-08` (flagged as **stale** in API responses).
+- **Demand (`m4_demand`)**: Labelled **`Istanbul proxy`** — built from Istanbul municipal open data (`m³/day`) and **must not be presented as a Tamil Nadu forecast**.
