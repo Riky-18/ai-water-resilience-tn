@@ -349,3 +349,43 @@ def list_audit_logs(
 ):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
     return [AuditLogOut.model_validate(r, from_attributes=True) for r in rows]
+
+
+@api_router.get("/history/climate", tags=["history"])
+def climate_history(
+    district_id: str = Query(..., pattern=r"^TN-\d{2}$"),
+    start_year: int = Query(default=2015, ge=1981, le=2025),
+    end_year: int = Query(default=2025, ge=1981, le=2025),
+    user: User = Depends(require_general),
+    db: Session = Depends(get_db),
+):
+    if db.get(District, district_id) is None:
+        raise HTTPException(status_code=404, detail="District not found")
+    if start_year > end_year:
+        raise HTTPException(status_code=422, detail="start_year must be <= end_year")
+    try:
+        return get_model_service().get_climate_history(
+            district_id, start_year=start_year, end_year=end_year
+        )
+    except NotFoundDomainError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@api_router.get("/history/reservoir", tags=["history"])
+def reservoir_history(
+    system_id: str = Query(..., min_length=2, max_length=50),
+    weeks: int = Query(default=104, ge=4, le=600),
+    user: User = Depends(require_authority),
+):
+    try:
+        return get_model_service().get_reservoir_history(system_id, weeks=weeks)
+    except NotFoundDomainError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@api_router.get("/history/demand", tags=["history"])
+def demand_history(
+    days: int = Query(default=90, ge=7, le=1000),
+    user: User = Depends(require_authority),
+):
+    return get_model_service().get_demand_history(days=days)

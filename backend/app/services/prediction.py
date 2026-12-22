@@ -461,6 +461,94 @@ class ModelService:
             "recommendations": cards,
         }
 
+    def get_climate_history(
+        self,
+        district_id: str,
+        *,
+        start_year: int = 2015,
+        end_year: int = 2025,
+    ) -> dict[str, Any]:
+        df = self._get_m2()
+        sub = df[
+            (df["district_id"] == district_id)
+            & (df["month"].dt.year >= start_year)
+            & (df["month"].dt.year <= end_year)
+        ].sort_values("month")
+        if sub.empty:
+            raise NotFoundDomainError(
+                f"No historical climate data for {district_id} in {start_year}..{end_year}"
+            )
+
+        rows = []
+        for _, r in sub.iterrows():
+            rows.append(
+                {
+                    "month": r["month"].strftime("%Y-%m"),
+                    "month_num": int(r["month_num"]),
+                    "rain_mm": None if pd.isna(r["rain_mm"]) else round(float(r["rain_mm"]), 2),
+                    "rain_clim_mm": None if pd.isna(r["rain_clim_mm"]) else round(float(r["rain_clim_mm"]), 2),
+                    "T2M_mean": None if pd.isna(r["T2M_mean"]) else round(float(r["T2M_mean"]), 2),
+                    "RH2M_mean": None if pd.isna(r["RH2M_mean"]) else round(float(r["RH2M_mean"]), 2),
+                    "PS_mean": None if pd.isna(r["PS_mean"]) else round(float(r["PS_mean"]), 2),
+                    "WS10M_mean": None if pd.isna(r["WS10M_mean"]) else round(float(r["WS10M_mean"]), 2),
+                    "spi_3": None if pd.isna(r["spi_3"]) else round(float(r["spi_3"]), 3),
+                    "spi3_class": None if pd.isna(r["spi3_class"]) else str(r["spi3_class"]),
+                }
+            )
+        return {
+            "district_id": district_id,
+            "start_year": start_year,
+            "end_year": end_year,
+            "data_source": "NASA POWER (monthly aggregated)",
+            "rows": rows,
+        }
+
+    def get_reservoir_history(self, system_id: str, *, weeks: int = 104) -> dict[str, Any]:
+        reg_h = self._get_registry()["models"]["m3_availability"]["horizons"]["h1_weeks"]
+        included = reg_h["included_reservoirs"]
+        matched = next((r for r in included if r.lower() == system_id.strip().lower()), None)
+        if matched is None:
+            raise NotFoundDomainError(f"Unknown reservoir '{system_id}'. Supported: {included}")
+
+        raw_df = self._get_m3()
+        df = raw_df[raw_df["reservoir"] == matched].sort_values("week_ending").tail(weeks)
+        end_date = df["week_ending"].max()
+        age_days = (date.today() - end_date.date()).days
+        return {
+            "system_id": matched,
+            "supported_reservoirs": included,
+            "unit": "MCM",
+            "data_end_date": end_date.strftime("%Y-%m-%d"),
+            "is_stale": age_days > 30,
+            "data_age_days": int(age_days),
+            "rows": [
+                {
+                    "week_ending": r["week_ending"].strftime("%Y-%m-%d"),
+                    "storage_mcm": None if pd.isna(r["storage_mcm"]) else round(float(r["storage_mcm"]), 2),
+                }
+                for _, r in df.iterrows()
+            ],
+        }
+
+    def get_demand_history(self, *, days: int = 90) -> dict[str, Any]:
+        df = self._get_m4().sort_values("date").tail(days)
+        end_date = df["date"].max()
+        age_days = (date.today() - end_date.date()).days
+        return {
+            "label": "Istanbul proxy",
+            "warning": "Istanbul municipal proxy only. MUST NOT be presented as Tamil Nadu demand.",
+            "unit": "m3/day",
+            "data_end_date": end_date.strftime("%Y-%m-%d"),
+            "is_stale": age_days > 30,
+            "rows": [
+                {
+                    "date": r["date"].strftime("%Y-%m-%d"),
+                    "demand_m3": None if pd.isna(r["demand_m3"]) else round(float(r["demand_m3"]), 2),
+                }
+                for _, r in df.iterrows()
+            ],
+        }
+
 
 @lru_cache
 def get_model_service() -> ModelService:

@@ -104,3 +104,35 @@ def test_predict_endpoints_and_honest_labels(test_ctx):
     rec = r_rec.json()
     assert rec["label"] == "Rule-based advice"
     assert any(c["rule_id"] == "R7" for c in rec["recommendations"])
+
+
+def test_history_endpoints_and_rbac(test_ctx):
+    client, pw = test_ctx
+    gen_tok = login_token(client, "general@example.com", pw)["access_token"]
+    auth_tok = login_token(client, "authority@example.com", pw)["access_token"]
+    gen_h = {"Authorization": f"Bearer {gen_tok}"}
+    auth_h = {"Authorization": f"Bearer {auth_tok}"}
+
+    # Climate history (General+)
+    r_clim = client.get("/api/v1/history/climate?district_id=TN-03&start_year=2020&end_year=2025", headers=gen_h)
+    assert r_clim.status_code == 200
+    assert len(r_clim.json()["rows"]) == 72
+
+    # Invalid year range -> 422
+    r_bad_yr = client.get("/api/v1/history/climate?district_id=TN-03&start_year=2025&end_year=2020", headers=gen_h)
+    assert r_bad_yr.status_code == 422
+
+    # Reservoir & demand history require Water Authority+
+    assert client.get("/api/v1/history/reservoir?system_id=Mettur", headers=gen_h).status_code == 403
+    assert client.get("/api/v1/history/demand", headers=gen_h).status_code == 403
+
+    r_res = client.get("/api/v1/history/reservoir?system_id=Mettur&weeks=52", headers=auth_h)
+    assert r_res.status_code == 200
+    assert r_res.json()["data_end_date"] == "2025-05-08"
+    assert r_res.json()["is_stale"] is True
+    assert len(r_res.json()["rows"]) == 52
+
+    r_dem = client.get("/api/v1/history/demand?days=30", headers=auth_h)
+    assert r_dem.status_code == 200
+    assert r_dem.json()["label"] == "Istanbul proxy"
+    assert len(r_dem.json()["rows"]) == 30
