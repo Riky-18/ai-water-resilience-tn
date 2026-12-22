@@ -11,18 +11,34 @@ st.set_page_config(page_title="Admin Audit Log · Water Resilience", page_icon="
 require_access(("Admin",))
 
 st.title("Admin · Security Audit Log")
-limit = st.slider("Entries to fetch", 10, 500, 100, step=10)
+st.caption("Read-only record of sign-ins, prediction requests, and access events. Passwords and tokens are never logged.")
 
-if st.button("Refresh Audit Log", type="primary") or True:
-    try:
-        rows = api_request("GET", "/api/v1/admin/audit", params={"limit": limit})
-        if not rows:
-            st.info("No audit entries recorded yet.")
-        else:
-            df = pd.DataFrame(rows)
-            action_filter = st.selectbox("Filter by action", ["(All)"] + sorted(df["action"].unique().tolist()))
-            if action_filter != "(All)":
-                df = df[df["action"] == action_filter]
-            st.dataframe(df, use_container_width=True)
-    except APIError as exc:
-        st.error(f"Failed to load audit log ({exc.status_code}): {exc.message}")
+c1, c2 = st.columns([2, 1])
+limit = c1.slider("Number of recent entries", 10, 500, 100, step=10)
+c2.write("")
+c2.button("Refresh", type="primary")
+
+try:
+    rows = api_request("GET", "/api/v1/admin/audit", params={"limit": limit})
+    if not rows:
+        st.info("No activity has been recorded yet.")
+    else:
+        df = pd.DataFrame(rows)
+        action_filter = st.selectbox("Filter by event type", ["All events"] + sorted(df["action"].unique().tolist()))
+        if action_filter != "All events":
+            df = df[df["action"] == action_filter]
+        display_df = df.rename(
+            columns={
+                "created_at": "Time (UTC)",
+                "user_id": "User ID",
+                "action": "Event",
+                "target": "Target",
+                "result": "Outcome",
+                "ip": "IP Address",
+                "detail": "Note",
+                "request_id": "Request ID",
+            }
+        )
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
+except APIError as exc:
+    st.error(f"Could not load audit log: {exc.message}")

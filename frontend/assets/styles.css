@@ -1,0 +1,165 @@
+/* Shared water-blue theme styles for Tamil Nadu Water Resilience Dashboard */
+
+/* Clean main header & spacing */
+.block-container {
+    padding-top: 1.8rem;
+    padding-bottom: 2.5rem;
+    max-width: 1200px;
+}
+
+h1 {
+    color: #0B3B60 !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.02em;
+    border-bottom: 2px solid #CBE4F6;
+    padding-bottom: 0.45rem;
+    margin-bottom: 0.5rem !important;
+}
+
+h2, h3 {
+    color: #0F4C75 !important;
+    font-weight: 600 !important;
+}
+
+/* Metric cards */
+[data-testid="stMetric"] {
+    background: #FFFFFF;
+    border: 1px solid #CBE4F6;
+    border-left: 4px solid #0284C7;
+    border-radius: 10px;
+    padding: 0.9rem 1.05rem;
+    box-shadow: 0 2px 6px rgba(11, 59, 96, 0.06);
+}
+
+[data-testid="stMetricLabel"] {
+    color: #355C7D !important;
+    font-weight: 600 !important;
+}
+
+[data-testid="stMetricValue"] {
+    color: #0B3B60 !important;
+}
+
+/* Sidebar */
+section[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #0B3B60 0%, #0F4C75 100%);
+}
+
+section[data-testid="stSidebar"] * {
+    color: #F0F7FC !important;
+}
+
+section[data-testid="stSidebar"] .stButton > button {
+    background-color: #0284C7 !important;
+    border: 1px solid #38BDF8 !important;
+    color: #FFFFFF !important;
+}
+
+/* Primary action buttons */
+button[kind="primary"] {
+    background-color: #0284C7 !important;
+    border-color: #0284C7 !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+}
+
+button[kind="primary"]:hover {
+    background-color: #0369A1 !important;
+    border-color: #0369A1 !important;
+}
+
+/* Hero banner */
+.wr-hero {
+    background: linear-gradient(135deg, #0B3B60 0%, #0284C7 100%);
+    color: #FFFFFF;
+    padding: 1.4rem 1.6rem;
+    border-radius: 12px;
+    margin-bottom: 1.2rem;
+    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.18);
+}
+
+.wr-hero h2 {
+    color: #FFFFFF !important;
+    margin: 0 0 0.35rem 0 !important;
+    font-size: 1.55rem;
+}
+
+.wr-hero p {
+    color: #E0F2FE;
+    margin: 0;
+    font-size: 0.98rem;
+}
+
+/* Info/metadata strip */
+.wr-meta-strip {
+    background: #FFFFFF;
+    border: 1px solid #CBE4F6;
+    border-radius: 8px;
+    padding: 0.65rem 0.95rem;
+    margin: 0.6rem 0 0.9rem 0;
+    color: #1E496B;
+    font-size: 0.88rem;
+}
+
+/* Severity & status badges (colour + text label for accessibility) */
+.wr-badge {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    vertical-align: middle;
+}
+
+.wr-badge-critical, .wr-badge-high {
+    background: #FEE2E2;
+    color: #991B1B;
+    border: 1px solid #FCA5A5;
+}
+
+.wr-badge-warning, .wr-badge-medium {
+    background: #FEF3C7;
+    color: #92400E;
+    border: 1px solid #FCD34D;
+}
+
+.wr-badge-info, .wr-badge-low {
+    background: #E0F2FE;
+    color: #075985;
+    border: 1px solid #7DD3FC;
+}
+
+.wr-badge-safe {
+    background: #DCFCE7;
+    color: #166534;
+    border: 1px solid #86EFAC;
+}
+
+/* Advice & feature cards */
+.wr-card {
+    background: #FFFFFF;
+    border: 1px solid #CBE4F6;
+    border-radius: 10px;
+    padding: 1rem 1.15rem;
+    margin-bottom: 0.75rem;
+    box-shadow: 0 1px 4px rgba(11, 59, 96, 0.05);
+}
+
+.wr-card-critical { border-left: 5px solid #DC2626; }
+.wr-card-warning  { border-left: 5px solid #D97706; }
+.wr-card-info     { border-left: 5px solid #0284C7; }
+
+.wr-card-title {
+    color: #0B3B60;
+    font-weight: 700;
+    font-size: 1.02rem;
+    margin: 0.35rem 0 0.25rem 0;
+}
+
+.wr-card-meta {
+    color: #486B8A;
+    font-size: 0.84rem;
+    margin-top: 0.35rem;
+}

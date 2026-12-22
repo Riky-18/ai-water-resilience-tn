@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -15,6 +16,51 @@ import streamlit as st
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 SUPPORTED_RESERVOIRS = ["Aliyar", "Bhavanisagar", "Mettur", "Parambikulam", "Sholayar", "Vaigai"]
+CSS_PATH = Path(__file__).resolve().parent / "assets" / "styles.css"
+WATER_BLUE_PALETTE = ["#0284C7", "#0B3B60", "#38BDF8", "#0EA5E9", "#0369A1"]
+LATEST_DATA_MONTH = "2025-12"
+
+
+def apply_theme() -> None:
+    """Inject the single shared water-blue CSS file."""
+    if CSS_PATH.exists():
+        css = CSS_PATH.read_text(encoding="utf-8")
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+
+
+def badge_html(label: str, level: str = "info") -> str:
+    cls = level.lower()
+    if cls not in ("critical", "warning", "info", "high", "medium", "low", "safe"):
+        cls = "info"
+    return f'<span class="wr-badge wr-badge-{cls}">{label}</span>'
+
+
+def style_chart(
+    fig: Any,
+    *,
+    title: str | None = None,
+    xaxis_title: str | None = None,
+    yaxis_title: str | None = None,
+    height: int = 380,
+) -> Any:
+    """Apply consistent clean water-blue styling to Plotly figures."""
+    fig.update_layout(
+        template="plotly_white",
+        height=height,
+        title=dict(text=title, font=dict(color="#0B3B60", size=16)) if title else None,
+        xaxis_title=xaxis_title,
+        yaxis_title=yaxis_title,
+        hovermode="x unified",
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#F8FBFE",
+        font=dict(color="#0F2940"),
+        colorway=WATER_BLUE_PALETTE,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=48, r=24, t=56 if title else 36, b=48),
+    )
+    fig.update_xaxes(showgrid=True, gridcolor="#E6F2FA", zeroline=False)
+    fig.update_yaxes(showgrid=True, gridcolor="#E6F2FA", zerolinecolor="#CBE4F6")
+    return fig
 
 
 class APIError(RuntimeError):
@@ -33,9 +79,9 @@ def is_missing(val: Any) -> bool:
 
 
 def fmt_val(val: Any, unit: str = "", digits: int = 2) -> str:
-    """Display missing values explicitly as Missing (N/A), never zero."""
+    """Display missing values explicitly as Not available (N/A), never zero."""
     if is_missing(val):
-        return "Missing (N/A)"
+        return "Not available (N/A)"
     if isinstance(val, (int, float)):
         text = f"{val:,.{digits}f}" if isinstance(val, float) else f"{val:,}"
     else:
@@ -153,32 +199,53 @@ def fetch_districts() -> list[dict[str, Any]]:
 
 
 def render_sidebar_session() -> None:
+    apply_theme()
     with st.sidebar:
-        st.caption(f"API: `{API_BASE_URL}`")
+        st.markdown("### 💧 Water Resilience")
+        st.caption("Tamil Nadu Decision Support")
+        st.divider()
         if is_authenticated():
-            st.success(f"Signed in: **{st.session_state.get('user_email')}**\n\nRole: `{current_role()}`")
+            st.markdown(f"**Account:** {st.session_state.get('user_email')}")
+            st.markdown(f"**Role:** `{current_role()}`")
             if st.button("Sign out", use_container_width=True):
                 logout()
                 st.rerun()
         else:
-            st.info("Not signed in. Open **Login** page to continue.")
+            st.info("Sign in on the **Login** page to access forecasts and charts.")
+        st.divider()
+        st.caption(f"Connected service: `{API_BASE_URL}`")
 
 
 def require_access(allowed_roles: tuple[str, ...] | None = None) -> None:
     render_sidebar_session()
     if not is_authenticated():
-        st.warning("Please sign in on the **Login** page first.")
+        st.warning("Please sign in on the **Login** page to continue.")
         st.stop()
     if allowed_roles and current_role() not in allowed_roles:
-        st.error(f"Access denied. This page requires role: {', '.join(allowed_roles)}. Your role: `{current_role()}`.")
+        st.error(
+            f"Access restricted. This page is available to: **{', '.join(allowed_roles)}**. "
+            f"Your current role is **{current_role()}**."
+        )
         st.stop()
 
 
-def render_forecast_metadata(res: dict[str, Any]) -> None:
-    cols = st.columns(4)
-    cols[0].caption(f"**Label:** {res.get('label', 'Missing (N/A)')}")
-    cols[1].caption(f"**Model version:** `{res.get('model_version', 'Missing (N/A)')}`")
-    cols[2].caption(f"**Data date:** `{res.get('data_date', 'Missing (N/A)')}`")
-    cols[3].caption(f"**Unit:** `{res.get('unit', 'Missing (N/A)')}`")
+def render_forecast_metadata(res: dict[str, Any], *, is_future_forecast: bool = False) -> None:
+    future_note = (
+        f" &nbsp;|&nbsp; {badge_html('Forecast — no observed value yet', 'info')}"
+        if is_future_forecast
+        else ""
+    )
+    st.markdown(
+        f"""
+<div class="wr-meta-strip">
+  <strong>Source type:</strong> {res.get('label', 'Not available (N/A)')}
+  &nbsp;|&nbsp; <strong>Model version:</strong> {res.get('model_version', 'N/A')}
+  &nbsp;|&nbsp; <strong>Latest data used:</strong> {res.get('data_date', 'N/A')}
+  &nbsp;|&nbsp; <strong>Target period:</strong> {res.get('target_date', 'N/A')}
+  &nbsp;|&nbsp; <strong>Unit:</strong> {res.get('unit', 'N/A')}{future_note}
+</div>
+""",
+        unsafe_allow_html=True,
+    )
     if res.get("limitation_note"):
         st.info(res["limitation_note"])

@@ -6,8 +6,10 @@ import streamlit as st
 
 from frontend.api_client import (
     APIError,
+    LATEST_DATA_MONTH,
     SUPPORTED_RESERVOIRS,
     api_request,
+    badge_html,
     current_role,
     fetch_districts,
     fmt_val,
@@ -17,12 +19,13 @@ from frontend.api_client import (
 st.set_page_config(page_title="Overview · Water Resilience", page_icon="📊", layout="wide")
 require_access(("General", "Water Authority", "Admin"))
 
-st.title("Overview")
+st.title("District Overview")
+st.caption("Quick snapshot using the latest available climate records (through December 2025).")
 
 try:
     districts = fetch_districts()
 except APIError as exc:
-    st.error(f"Failed to load districts: {exc.message}")
+    st.error(f"Unable to load districts: {exc.message}")
     st.stop()
 
 district_map = {f"{d['name']} ({d['id']})": d for d in districts}
@@ -35,49 +38,56 @@ try:
     rain = api_request(
         "POST",
         "/api/v1/predict/rainfall",
-        json_body={"district_id": district["id"], "target_month": "2025-12"},
+        json_body={"district_id": district["id"], "target_month": LATEST_DATA_MONTH},
     )
     dep = rain.get("details", {}).get("departure_pct")
     col1.metric(
-        "Rainfall Forecast (2025-12)",
+        "Rainfall Outlook (Dec 2025)",
         fmt_val(rain["value"], "mm"),
-        delta=f"{dep:+.1f}% vs normal" if dep is not None else "Missing (N/A)",
+        delta=f"{dep:+.1f}% vs normal" if dep is not None else "Not available (N/A)",
     )
-    col1.caption(f"ML estimate · `{rain['model_version']}` · data: `{rain['data_date']}`")
+    col1.caption(f"ML estimate · Version {rain['model_version']} · Data through {rain['data_date']}")
 except APIError as exc:
-    col1.warning(f"Rainfall unavailable: {exc.message}")
+    col1.warning(f"Rainfall outlook unavailable: {exc.message}")
 
 try:
     drought = api_request(
         "POST",
         "/api/v1/predict/drought",
-        json_body={"district_id": district["id"], "as_of": "2025-09"},
+        json_body={"district_id": district["id"], "as_of": LATEST_DATA_MONTH},
     )
     cls_val = drought["value"]
-    color_emoji = {"Low": "🟢", "Medium": "🟠", "High": "🔴"}.get(cls_val, "⚪")
-    col2.metric("Drought Risk (t+3, Experimental)", f"{color_emoji} {cls_val}")
-    col2.caption(f"EXPERIMENTAL · `{drought['model_version']}` · data: `{drought['data_date']}`")
+    is_future = drought["target_date"] > LATEST_DATA_MONTH
+    col2.metric(f"Drought Risk ({drought['target_date']})", cls_val)
+    col2.markdown(
+        badge_html(f"{cls_val} risk", cls_val.lower())
+        + " "
+        + badge_html("Experimental", "warning")
+        + (" " + badge_html("Forecast — no observed value yet", "info") if is_future else ""),
+        unsafe_allow_html=True,
+    )
+    col2.caption(f"Based on data through {drought['data_date']} · 3 months ahead")
 except APIError as exc:
-    col2.warning(f"Drought unavailable: {exc.message}")
+    col2.warning(f"Drought outlook unavailable: {exc.message}")
 
 if current_role() in ("Water Authority", "Admin"):
-    res_name = st.selectbox("Reservoir (Authority/Admin)", SUPPORTED_RESERVOIRS, index=2)
+    res_name = st.selectbox("Linked Reservoir (Authority / Admin)", SUPPORTED_RESERVOIRS, index=2)
     try:
         avail = api_request(
             "POST",
             "/api/v1/predict/availability",
             json_body={"system_id": res_name, "horizon_days": 7},
         )
-        col3.metric(f"{res_name} Storage (+7d)", fmt_val(avail["value"], "MCM"))
+        col3.metric(f"{res_name} Storage (+1 week)", fmt_val(avail["value"], "MCM"))
         if avail.get("is_stale"):
-            col3.warning(f"STALE DATA — ends `{avail['data_date']}`")
+            col3.markdown(badge_html(f"Stale data · ends {avail['data_date']}", "warning"), unsafe_allow_html=True)
     except APIError as exc:
-        col3.warning(f"Availability unavailable: {exc.message}")
+        col3.warning(f"Reservoir storage unavailable: {exc.message}")
 else:
-    col3.info("Reservoir & Demand details require **Water Authority** or **Admin** role.")
+    col3.info("Reservoir storage and demand forecasts require a **Water Authority** or **Admin** account.")
 
 st.divider()
-st.subheader("Data Freshness & Limitations")
-st.warning("**Drought (`m2_drought`)**: EXPERIMENTAL — macro F1 on 2020–2025 test was below persistence.")
-st.warning("**Reservoir (`m3_availability`)**: STALE DATA — weekly panel ends `2025-05-08`.")
-st.info("**Demand (`m4_demand`)**: **Istanbul proxy** only — not a Tamil Nadu forecast.")
+st.subheader("Important Notices & Data Freshness")
+st.warning("**Drought risk (experimental):** Meteorological SPI-3 estimate only, not an official declaration. On 2020–2025 test data, macro F1 was slightly below persistence, though High-risk recall improved.")
+st.warning("**Reservoir storage (stale data):** Weekly reservoir records currently end on **8 May 2025**.")
+st.info("**Water demand (Istanbul proxy):** Built from Istanbul municipal data for pipeline validation only — **not a Tamil Nadu forecast**.")
