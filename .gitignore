@@ -1,0 +1,23 @@
+# Environments & secrets
+.venv/
+.env
+*.pem
+*.key
+
+# Data & model artifacts (Section 11)
+data/raw/
+data/interim/
+data/processed/
+data/external/
+models/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.coverage
+
+# OS & editor
+.DS_Store
+Thumbs.db
