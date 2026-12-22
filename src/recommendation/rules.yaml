@@ -1,0 +1,31 @@
+# Rule-based water management recommendations (Section 3.5)
+# All thresholds are design choices to be reviewed with a domain expert.
+rules:
+  R1:
+    severity: critical
+    condition: "Drought High and storage below 35%"
+    recommendation: "Urgent: demand restrictions, leak repair, contingency sources"
+  R2:
+    severity: warning
+    condition: "Drought Medium, or storage 35% to below 60%, or either Drought High or storage below 35% alone"
+    recommendation: "Conservation campaign, avoid non-essential use"
+  R3:
+    severity: warning
+    condition: "Demand forecast over 10% above 30-day mean"
+    recommendation: "Peak management, pressure and leak checks"
+  R4:
+    severity: warning
+    condition: "Drought not Low and district is agricultural"
+    recommendation: "Drip or sprinkler irrigation, less water-intensive crops"
+  R5:
+    severity: info
+    condition: "Forecast rainfall at or above normal"
+    recommendation: "Clean and check rainwater harvesting and recharge structures"
+  R6:
+    severity: warning
+    condition: "Groundwater over-exploited"
+    recommendation: "Prioritise recharge, limit new extraction"
+  R7:
+    severity: info
+    condition: "Any input missing or stale"
+    recommendation: "State that advice is incomplete"
