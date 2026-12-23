@@ -19,6 +19,7 @@ SUPPORTED_RESERVOIRS = ["Aliyar", "Bhavanisagar", "Mettur", "Parambikulam", "Sho
 CSS_PATH = Path(__file__).resolve().parent / "assets" / "styles.css"
 WATER_BLUE_PALETTE = ["#0284C7", "#0B3B60", "#38BDF8", "#0EA5E9", "#0369A1"]
 LATEST_DATA_MONTH = "2025-12"
+LATEST_RAIN_TARGET_MONTH = "2026-01"
 
 
 def apply_theme() -> None:
@@ -196,6 +197,17 @@ def logout() -> None:
 
 def fetch_districts() -> list[dict[str, Any]]:
     return api_request("GET", "/api/v1/districts")
+
+
+def fetch_freshness() -> dict[str, str]:
+    try:
+        return api_request("GET", "/api/v1/meta/freshness")
+    except APIError:
+        return {
+            "latest_complete_month": LATEST_DATA_MONTH,
+            "latest_rain_forecast_month": LATEST_RAIN_TARGET_MONTH,
+            "latest_drought_forecast_month": "2026-03",
+        }
 
 
 def render_sidebar_session() -> None:

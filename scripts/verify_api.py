@@ -1,10 +1,10 @@
 """Interactive API verification script (never prints or saves tokens/passwords).
 
 Prompts for email and password in the terminal using getpass, logs in against
-the running FastAPI server, independently recomputes climatology normal (Jan),
-rain departure % (2026-01 forecast from 2025-12 data), SPI-3 (2025-12 -> 2026-03),
-and rule triggers directly from data/raw/power/*.csv, compares them with API
-responses, and saves docs/verification.md.
+the running FastAPI server, reads latest complete month from /api/v1/meta/freshness,
+independently recomputes climatology normal, rain departure %, SPI-3, and rule
+triggers directly from data/raw/power + complete months of data/raw/power_2026,
+compares them with API responses, and saves docs/verification.md.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from src.recommendation.rules import RecommendationContext, recommend
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 RAW_POWER_DIR = PROJECT_ROOT / "data" / "raw" / "power"
+RAW_POWER_2026_DIR = PROJECT_ROOT / "data" / "raw" / "power_2026"
 OUT_MD = PROJECT_ROOT / "docs" / "verification.md"
 
 DISTRICTS = [
@@ -35,14 +36,12 @@ DISTRICTS = [
     ("Coimbatore", "TN-04", "coimbatore"),
     ("Erode", "TN-08", "erode"),
 ]
-TARGET_RAIN_MONTH = "2026-01"
-TARGET_RAIN_CAL_MONTH = 1
-DROUGHT_AS_OF = "2025-12"
+PARAMS = ["PRECTOTCORR", "T2M", "RH2M", "PS", "WS10M"]
+MIN_VALID_FRAC = 0.90
 EPS = 1e-6
 
 
-def load_raw_monthly(slug: str) -> pd.DataFrame:
-    path = RAW_POWER_DIR / f"{slug}.csv"
+def _read_power_csv(path: Path) -> pd.DataFrame:
     text = path.read_text(encoding="utf-8")
     body = text.split("-END HEADER-", maxsplit=1)[1].strip()
     df = pd.read_csv(io.StringIO(body))
@@ -50,8 +49,31 @@ def load_raw_monthly(slug: str) -> pd.DataFrame:
         df["YEAR"].astype(int).astype(str) + df["DOY"].astype(int).astype(str).str.zfill(3),
         format="%Y%j",
     )
+    for col in PARAMS:
+        df[col] = pd.to_numeric(df[col], errors="coerce").replace(-999.0, np.nan)
+    return df
+
+
+def load_raw_monthly_extended(slug: str) -> pd.DataFrame:
+    frames = [_read_power_csv(RAW_POWER_DIR / f"{slug}.csv")]
+    ext_path = RAW_POWER_2026_DIR / f"{slug}.csv"
+    if ext_path.exists():
+        frames.append(_read_power_csv(ext_path))
+    df = pd.concat(frames, ignore_index=True)
     df["month"] = df["date"].values.astype("datetime64[M]")
-    m = df.groupby("month", as_index=False)["PRECTOTCORR"].sum().rename(columns={"PRECTOTCORR": "rain_mm"})
+    df["days_in_month"] = df["date"].dt.days_in_month
+
+    m = df.groupby("month", as_index=False).agg(
+        rain_mm=("PRECTOTCORR", "sum"),
+        rain_n=("PRECTOTCORR", "count"),
+        t2m_n=("T2M", "count"),
+        rh2m_n=("RH2M", "count"),
+        ps_n=("PS", "count"),
+        ws10m_n=("WS10M", "count"),
+        dim=("days_in_month", "first"),
+    )
+    min_valid = m[["rain_n", "t2m_n", "rh2m_n", "ps_n", "ws10m_n"]].min(axis=1)
+    m = m[(min_valid / m["dim"]) >= MIN_VALID_FRAC][["month", "rain_mm"]].copy()
     m["cal_month"] = m["month"].dt.month
     m["year"] = m["month"].dt.year
     m = m.sort_values("month").reset_index(drop=True)
@@ -126,13 +148,20 @@ def main() -> int:
     mismatches: list[str] = []
 
     try:
-        for name, did, slug in DISTRICTS:
-            monthly = load_raw_monthly(slug)
+        fresh = session.get(f"{API_BASE_URL}/api/v1/meta/freshness", headers=headers, timeout=20)
+        fresh.raise_for_status()
+        fresh_data = fresh.json()
+        latest_obs = fresh_data["latest_complete_month"]
+        rain_target = fresh_data["latest_rain_forecast_month"]
+        rain_cal_month = int(pd.Timestamp(f"{rain_target}-01").month)
 
-            # 1. Rainfall API (data through 2025-12, forecast 2026-01) vs recomputed Jan normal & departure %
+        for name, did, slug in DISTRICTS:
+            monthly = load_raw_monthly_extended(slug)
+
+            # 1. Rainfall API vs recomputed normal & departure %
             r_rain = session.post(
                 f"{API_BASE_URL}/api/v1/predict/rainfall",
-                json={"district_id": did, "target_month": TARGET_RAIN_MONTH},
+                json={"district_id": did, "target_month": rain_target},
                 headers=headers,
                 timeout=30,
             )
@@ -142,34 +171,34 @@ def main() -> int:
             api_pred = float(rain["value"])
             api_norm = rain["details"]["district_normal_mm"]
             api_dep = rain["details"]["departure_pct"]
-            raw_norm = recompute_climatology_normal(monthly, TARGET_RAIN_CAL_MONTH)
+            raw_norm = recompute_climatology_normal(monthly, rain_cal_month)
             rec_norm = round(raw_norm, 2)
             rec_dep = round(((api_pred - raw_norm) / raw_norm) * 100.0, 2)
 
             m_norm = _match(api_norm, rec_norm, tol=0.02)
             m_dep = _match(api_dep, rec_dep, tol=0.05)
             rows_md.append(
-                f"| {name} (`{did}`) | Jan climatology normal (mm) | `{api_norm}` | `{rec_norm}` | {m_norm} | data=`{rain['data_date']}`, target=`{rain['target_date']}` (no observed value yet) |"
+                f"| {name} (`{did}`) | Climatology normal m={rain_cal_month:02d} (mm) | `{api_norm}` | `{rec_norm}` | {m_norm} | data=`{rain['data_date']}`, target=`{rain['target_date']}` (no observed value yet) |"
             )
             rows_md.append(
                 f"| {name} (`{did}`) | Rain departure (%) | `{api_dep}` | `{rec_dep}` | {m_dep} | pred=`{api_pred}` mm |"
             )
             if m_norm == "No":
-                mismatches.append(f"{name}: Jan climatology normal API={api_norm} vs recomputed={rec_norm}")
+                mismatches.append(f"{name}: climatology normal API={api_norm} vs recomputed={rec_norm}")
             if m_dep == "No":
                 mismatches.append(f"{name}: rain departure % API={api_dep} vs recomputed={rec_dep}")
 
-            # 2. Drought API (data through 2025-12, forecast 2026-03) vs recomputed SPI-3
+            # 2. Drought API vs recomputed SPI-3 (latest complete month)
             r_dr = session.post(
                 f"{API_BASE_URL}/api/v1/predict/drought",
-                json={"district_id": did, "as_of": DROUGHT_AS_OF},
+                json={"district_id": did, "as_of": latest_obs},
                 headers=headers,
                 timeout=30,
             )
             r_dr.raise_for_status()
             dr = r_dr.json()
 
-            raw_spi = recompute_spi3(monthly, DROUGHT_AS_OF)
+            raw_spi = recompute_spi3(monthly, latest_obs)
             rec_spi = round(raw_spi, 3)
             rec_cls = spi3_class(raw_spi)
             api_spi = dr["details"]["current_spi3"]
@@ -178,10 +207,10 @@ def main() -> int:
             m_cls = _match(api_cls, rec_cls)
 
             rows_md.append(
-                f"| {name} (`{did}`) | SPI-3 (`as_of={DROUGHT_AS_OF}`) | `{api_spi}` (`{api_cls}`) | `{rec_spi}` (`{rec_cls}`) | {m_spi} / {m_cls} | data=`{dr['data_date']}`, target=`{dr['target_date']}` (no observed value yet) |"
+                f"| {name} (`{did}`) | SPI-3 (`as_of={latest_obs}`) | `{api_spi}` (`{api_cls}`) | `{rec_spi}` (`{rec_cls}`) | {m_spi} / {m_cls} | data=`{dr['data_date']}`, target=`{dr['target_date']}` (no observed value yet) |"
             )
             if m_spi == "No" or m_cls == "No":
-                mismatches.append(f"{name} ({DROUGHT_AS_OF}): SPI-3 API={api_spi}/{api_cls} vs recomputed={rec_spi}/{rec_cls}")
+                mismatches.append(f"{name} ({latest_obs}): SPI-3 API={api_spi}/{api_cls} vs recomputed={rec_spi}/{rec_cls}")
 
             # 3. Recommendations API vs independent rule engine evaluation
             r_rec = session.get(
@@ -262,18 +291,13 @@ def main() -> int:
         f"- **Verified at (UTC)**: `{now_utc}`",
         f"- **API Base URL**: `{API_BASE_URL}`",
         f"- **Role used**: `{user_role}` (credentials/tokens not printed or stored)",
+        f"- **Latest complete climate month**: `{latest_obs}` (forecasting rainfall `{rain_target}`, drought `{fresh_data['latest_drought_forecast_month']}`)",
         "",
-        "## Comparison Table (API vs Independent Recomputation from `data/raw/power`)",
+        "## Comparison Table (API vs Independent Recomputation from `data/raw`)",
         "",
         "| District | Check | API Value | Recomputed Value | Match | Dates / Notes |",
         "|---|---|---|---|---|---|",
         *rows_md,
-        "",
-        "## Default Forecast Dates (Aligned Across App)",
-        "",
-        "- **Rainfall**: data through **`2025-12`**, forecasting **`2026-01`** (no observed value yet).",
-        "- **Drought (experimental)**: data through **`2025-12`**, forecasting **`2026-03`** (no observed value yet).",
-        "- **Recommendations**: uses the same latest climate defaults (`2026-01` rainfall forecast and `2026-03` drought forecast from `2025-12` data).",
         "",
         "## Additional Module Checks (Availability & Demand)",
         "",

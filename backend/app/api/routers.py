@@ -351,11 +351,16 @@ def list_audit_logs(
     return [AuditLogOut.model_validate(r, from_attributes=True) for r in rows]
 
 
+@api_router.get("/meta/freshness", tags=["reference"])
+def get_freshness(user: User = Depends(require_general)):
+    return get_model_service().get_freshness()
+
+
 @api_router.get("/history/climate", tags=["history"])
 def climate_history(
     district_id: str = Query(..., pattern=r"^TN-\d{2}$"),
-    start_year: int = Query(default=2015, ge=1981, le=2025),
-    end_year: int = Query(default=2025, ge=1981, le=2025),
+    start_year: int = Query(default=2015, ge=1981, le=2026),
+    end_year: int = Query(default=2026, ge=1981, le=2026),
     user: User = Depends(require_general),
     db: Session = Depends(get_db),
 ):

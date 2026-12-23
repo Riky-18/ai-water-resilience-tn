@@ -6,12 +6,12 @@ import streamlit as st
 
 from frontend.api_client import (
     APIError,
-    LATEST_DATA_MONTH,
     SUPPORTED_RESERVOIRS,
     api_request,
     badge_html,
     current_role,
     fetch_districts,
+    fetch_freshness,
     fmt_val,
     require_access,
 )
@@ -19,8 +19,12 @@ from frontend.api_client import (
 st.set_page_config(page_title="Overview · Water Resilience", page_icon="📊", layout="wide")
 require_access(("General", "Water Authority", "Admin"))
 
+fresh = fetch_freshness()
+latest_obs = fresh["latest_complete_month"]
+rain_target = fresh["latest_rain_forecast_month"]
+
 st.title("District Overview")
-st.caption("Quick snapshot using the latest available climate records (through December 2025).")
+st.caption(f"Quick snapshot using the latest complete climate records (through **{latest_obs}**).")
 
 try:
     districts = fetch_districts()
@@ -38,14 +42,17 @@ try:
     rain = api_request(
         "POST",
         "/api/v1/predict/rainfall",
-        json_body={"district_id": district["id"], "target_month": LATEST_DATA_MONTH},
+        json_body={"district_id": district["id"], "target_month": rain_target},
     )
     dep = rain.get("details", {}).get("departure_pct")
+    rain_future = rain["target_date"] > latest_obs
     col1.metric(
-        "Rainfall Outlook (Dec 2025)",
+        f"Rainfall Forecast ({rain['target_date']})",
         fmt_val(rain["value"], "mm"),
         delta=f"{dep:+.1f}% vs normal" if dep is not None else "Not available (N/A)",
     )
+    if rain_future:
+        col1.markdown(badge_html("Forecast — no observed value yet", "info"), unsafe_allow_html=True)
     col1.caption(f"ML estimate · Version {rain['model_version']} · Data through {rain['data_date']}")
 except APIError as exc:
     col1.warning(f"Rainfall outlook unavailable: {exc.message}")
@@ -54,10 +61,10 @@ try:
     drought = api_request(
         "POST",
         "/api/v1/predict/drought",
-        json_body={"district_id": district["id"], "as_of": LATEST_DATA_MONTH},
+        json_body={"district_id": district["id"], "as_of": latest_obs},
     )
     cls_val = drought["value"]
-    is_future = drought["target_date"] > LATEST_DATA_MONTH
+    is_future = drought["target_date"] > latest_obs
     col2.metric(f"Drought Risk ({drought['target_date']})", cls_val)
     col2.markdown(
         badge_html(f"{cls_val} risk", cls_val.lower())
@@ -71,7 +78,7 @@ except APIError as exc:
     col2.warning(f"Drought outlook unavailable: {exc.message}")
 
 if current_role() in ("Water Authority", "Admin"):
-    res_name = st.selectbox("Linked Reservoir (Authority / Admin)", SUPPORTED_RESERVOIRS, index=2)
+    res_name = st.selectbox("Selected Reservoir (not linked to district)", SUPPORTED_RESERVOIRS, index=2)
     try:
         avail = api_request(
             "POST",

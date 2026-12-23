@@ -26,7 +26,7 @@ district_map = {f"{d['name']} ({d['id']})": d for d in districts}
 c1, c2, c3, c4 = st.columns(4)
 selected_label = c1.selectbox("Select District", list(district_map.keys()), index=2)
 district = district_map[selected_label]
-res_opt = c2.selectbox("Linked Reservoir (optional)", ["(None)"] + SUPPORTED_RESERVOIRS)
+res_opt = c2.selectbox("Selected Reservoir (not linked to district)", ["(None)"] + SUPPORTED_RESERVOIRS)
 ag_opt = c3.selectbox("Agricultural District?", ["Unknown", "Yes", "No"])
 gw_opt = c4.selectbox("Groundwater Status", ["Unknown", "Safe", "Semi-Critical", "Critical", "Over-Exploited"])
 

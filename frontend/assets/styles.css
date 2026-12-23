@@ -49,6 +49,15 @@ section[data-testid="stSidebar"] * {
     color: #F0F7FC !important;
 }
 
+section[data-testid="stSidebar"] code {
+    background-color: rgba(255, 255, 255, 0.16) !important;
+    color: #FFFFFF !important;
+    border: 1px solid rgba(255, 255, 255, 0.30) !important;
+    border-radius: 6px !important;
+    padding: 0.12rem 0.45rem !important;
+    font-weight: 600 !important;
+}
+
 section[data-testid="stSidebar"] .stButton > button {
     background-color: #0284C7 !important;
     border: 1px solid #38BDF8 !important;

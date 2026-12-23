@@ -30,7 +30,7 @@ c1, c2, c3 = st.columns([2, 1, 1])
 selected_label = c1.selectbox("Select District", list(district_map.keys()), index=2)
 district = district_map[selected_label]
 variable = c2.selectbox("Climate Variable", list(VAR_LABELS.keys()), format_func=lambda k: VAR_LABELS[k])
-year_range = c3.slider("Year Range", 1981, 2025, (2010, 2025))
+year_range = c3.slider("Year Range", 1981, 2026, (2010, 2026))
 
 try:
     hist = api_request(

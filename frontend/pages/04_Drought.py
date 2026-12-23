@@ -9,10 +9,10 @@ import streamlit as st
 
 from frontend.api_client import (
     APIError,
-    LATEST_DATA_MONTH,
     api_request,
     badge_html,
     fetch_districts,
+    fetch_freshness,
     fmt_val,
     render_forecast_metadata,
     require_access,
@@ -21,6 +21,9 @@ from frontend.api_client import (
 
 st.set_page_config(page_title="Drought · Water Resilience", page_icon="🌵", layout="wide")
 require_access(("General", "Water Authority", "Admin"))
+
+fresh = fetch_freshness()
+latest_obs = fresh["latest_complete_month"]
 
 st.title("Drought Risk Outlook")
 st.warning(
@@ -36,8 +39,8 @@ c1, c2 = st.columns([2, 1])
 selected_label = c1.selectbox("Select District", list(district_map.keys()), index=2)
 district = district_map[selected_label]
 
-# Allow and default to the latest month with SPI-3 (2025-12 -> target 2026-03), matching Recommendations
-months = [f"{y}-{m:02d}" for y in range(2020, 2026) for m in range(1, 13)]
+# Allow and default to the latest complete month with SPI-3, matching Recommendations
+months = [m.strftime("%Y-%m") for m in pd.date_range("2020-01-01", f"{latest_obs}-01", freq="MS")]
 as_of = c2.selectbox("Based on Data Through (predicts 3 months ahead)", months, index=len(months) - 1)
 
 if st.button("Generate Drought Risk Outlook", type="primary"):
@@ -48,7 +51,7 @@ if st.button("Generate Drought Risk Outlook", type="primary"):
             json_body={"district_id": district["id"], "as_of": as_of},
         )
         cls_val = res["value"]
-        is_future = res["target_date"] > LATEST_DATA_MONTH
+        is_future = res["target_date"] > latest_obs
         cur_cls = res["details"].get("current_class") or "Not available (N/A)"
 
         m1, m2, m3 = st.columns(3)
@@ -63,8 +66,8 @@ if st.button("Generate Drought Risk Outlook", type="primary"):
         m3.metric(f"Current Risk ({res['data_date']})", cur_cls)
         if is_future:
             st.info(
-                f"**Forecast — no observed value yet:** `{res['target_date']}` is beyond the latest observed "
-                f"climate record (`{LATEST_DATA_MONTH}`)."
+                f"**Forecast — no observed value yet:** `{res['target_date']}` is beyond the latest complete "
+                f"climate record (`{latest_obs}`)."
             )
         render_forecast_metadata(res, is_future_forecast=is_future)
 
@@ -98,7 +101,7 @@ try:
     hist = api_request(
         "GET",
         "/api/v1/history/climate",
-        params={"district_id": district["id"], "start_year": 2015, "end_year": 2025},
+        params={"district_id": district["id"], "start_year": 2015, "end_year": 2026},
     )
     df = pd.DataFrame(hist["rows"])
     fig = go.Figure()

@@ -44,19 +44,28 @@ def test_predict_endpoints_and_honest_labels(test_ctx):
     auth_tok = login_token(client, "authority@example.com", pw)["access_token"]
     headers = {"Authorization": f"Bearer {auth_tok}"}
 
-    # Rainfall
+    # Freshness metadata reflects extended 2026 data
+    r_fresh = client.get("/api/v1/meta/freshness", headers=headers)
+    assert r_fresh.status_code == 200, r_fresh.text
+    fresh = r_fresh.json()
+    latest_obs = fresh["latest_complete_month"]
+    rain_target = fresh["latest_rain_forecast_month"]
+
+    # Rainfall (forecast next month from latest complete month)
     r_rain = client.post(
         "/api/v1/predict/rainfall",
-        json={"district_id": "TN-03", "target_month": "2024-11"},
+        json={"district_id": "TN-03", "target_month": rain_target},
         headers=headers,
     )
     assert r_rain.status_code == 200, r_rain.text
     rain = r_rain.json()
     assert rain["unit"] == "mm/month"
     assert rain["model_version"] == "v1.0-mvp"
-    assert rain["data_date"] == "2024-10"
+    assert rain["data_date"] == latest_obs
+    assert rain["target_date"] == rain_target
     assert rain["value"] >= 0.0
-    assert rain["limitation_note"]
+    assert rain["details"]["is_future_forecast"] is True
+    assert "no observed value yet" in rain["limitation_note"].lower()
 
     # Drought (must be marked experimental)
     r_drought = client.post(

@@ -65,7 +65,9 @@ class ModelService:
 
     def _get_m1(self) -> pd.DataFrame:
         if self._m1_df is None:
-            df = pd.read_parquet(get_settings().processed_dir_path / "m1_rainfall.parquet")
+            ext_path = get_settings().processed_dir_path / "m1_rainfall_extended.parquet"
+            path = ext_path if ext_path.exists() else (get_settings().processed_dir_path / "m1_rainfall.parquet")
+            df = pd.read_parquet(path)
             df["month"] = pd.to_datetime(df["month"])
             df["target_month"] = pd.to_datetime(df["target_month"])
             self._m1_df = df
@@ -73,11 +75,24 @@ class ModelService:
 
     def _get_m2(self) -> pd.DataFrame:
         if self._m2_df is None:
-            df = pd.read_parquet(get_settings().processed_dir_path / "m2_drought.parquet")
+            ext_path = get_settings().processed_dir_path / "m2_drought_extended.parquet"
+            path = ext_path if ext_path.exists() else (get_settings().processed_dir_path / "m2_drought.parquet")
+            df = pd.read_parquet(path)
             df["month"] = pd.to_datetime(df["month"])
             df["target_month"] = pd.to_datetime(df["target_month"])
             self._m2_df = df
         return self._m2_df
+
+    def get_freshness(self) -> dict[str, str]:
+        m1 = self._get_m1()
+        latest_ts = m1.loc[m1["rain_mm"].notna(), "month"].max()
+        rain_target_ts = latest_ts + pd.DateOffset(months=1)
+        drought_target_ts = latest_ts + pd.DateOffset(months=3)
+        return {
+            "latest_complete_month": latest_ts.strftime("%Y-%m"),
+            "latest_rain_forecast_month": rain_target_ts.strftime("%Y-%m"),
+            "latest_drought_forecast_month": drought_target_ts.strftime("%Y-%m"),
+        }
 
     def _get_m3(self) -> pd.DataFrame:
         if self._m3_df is None:
@@ -97,10 +112,11 @@ class ModelService:
         reg = self._get_registry()["models"]["m1_rainfall"]
         df = self._get_m1()
         target_ts = pd.Timestamp(f"{target_month}-01")
-        sub = df[(df["district_id"] == district_id) & (df["target_month"] == target_ts)]
+        feature_ts = target_ts - pd.DateOffset(months=1)
+        sub = df[(df["district_id"] == district_id) & (df["month"] == feature_ts)]
         if sub.empty:
             raise NotFoundDomainError(
-                f"No server-side feature row available for {district_id} target_month={target_month}"
+                f"No server-side feature row available for {district_id} target_month={target_month} (needs data for {feature_ts:%Y-%m})"
             )
         row = sub.iloc[0]
         feat_cols = reg["features"]
@@ -119,6 +135,14 @@ class ModelService:
         pred_mm = float(np.clip(model.predict(X)[0], 0.0, None))
         clim_val = self._get_climatology()[district_id][str(int(target_ts.month))]
         dep_pct = ((pred_mm - clim_val) / clim_val * 100.0) if clim_val > 0 else None
+        latest_obs = self.get_freshness()["latest_complete_month"]
+        is_future = target_month > latest_obs
+        note = (
+            "Monthly rainfall a month ahead is difficult to forecast; skill vs climatology "
+            "is modest (+0.24% val / +3.11% test RMSE)."
+        )
+        if is_future:
+            note = f"Forecast — no observed value yet for {target_month}. " + note
 
         return {
             "module": "m1_rainfall",
@@ -132,13 +156,11 @@ class ModelService:
             "unit": "mm/month",
             "value": round(pred_mm, 2),
             "is_stale": False,
-            "limitation_note": (
-                "Monthly rainfall a month ahead is difficult to forecast; skill vs climatology "
-                "is modest (+0.24% val / +3.11% test RMSE)."
-            ),
+            "limitation_note": note,
             "details": {
                 "district_normal_mm": round(float(clim_val), 2),
                 "departure_pct": round(float(dep_pct), 2) if dep_pct is not None else None,
+                "is_future_forecast": is_future,
             },
         }
 
@@ -165,6 +187,16 @@ class ModelService:
         probs = model.predict_proba(X)[0]
         pred_idx = int(np.argmax(probs))
         target_ts = as_of_ts + pd.DateOffset(months=3)
+        target_ym = target_ts.strftime("%Y-%m")
+        latest_obs = self.get_freshness()["latest_complete_month"]
+        is_future = target_ym > latest_obs
+        note = (
+            "EXPERIMENTAL: Meteorological SPI-3 drought risk only (not an official declaration). "
+            "On 2020-2025 test data macro F1 was below persistence (0.3216 vs 0.3537), though "
+            "High-drought recall improved (0.1765 vs 0.0000)."
+        )
+        if is_future:
+            note = f"Forecast — no observed value yet for {target_ym}. " + note
 
         return {
             "module": "m2_drought",
@@ -174,19 +206,16 @@ class ModelService:
             "status": "experimental",
             "location_id": district_id,
             "data_date": as_of_ts.strftime("%Y-%m"),
-            "target_date": target_ts.strftime("%Y-%m"),
+            "target_date": target_ym,
             "unit": "SPI-3 drought class (t+3)",
             "value": CLASS_NAMES[pred_idx],
             "is_stale": False,
-            "limitation_note": (
-                "EXPERIMENTAL: Meteorological SPI-3 drought risk only (not an official declaration). "
-                "On 2020-2025 test data macro F1 was below persistence (0.3216 vs 0.3537), though "
-                "High-drought recall improved (0.1765 vs 0.0000)."
-            ),
+            "limitation_note": note,
             "details": {
                 "probabilities": {c: round(float(p), 4) for c, p in zip(CLASS_NAMES, probs)},
                 "current_spi3": round(float(row["spi_3"]), 3),
                 "current_class": row["spi3_class"],
+                "is_future_forecast": is_future,
             },
         }
 
@@ -407,9 +436,10 @@ class ModelService:
         try:
             m1_df = self._get_m1()
             if target_month is None:
-                valid = m1_df[(m1_df["district_id"] == district_id) & m1_df["target_month"].notna()]
+                valid = m1_df[(m1_df["district_id"] == district_id) & m1_df["rain_mm"].notna()]
                 if not valid.empty:
-                    target_month = valid["target_month"].max().strftime("%Y-%m")
+                    latest_feat = valid["month"].max()
+                    target_month = (latest_feat + pd.DateOffset(months=1)).strftime("%Y-%m")
             if target_month:
                 rain_res = self.predict_rainfall(district_id, target_month)
                 rain_dep = rain_res["details"].get("departure_pct")
