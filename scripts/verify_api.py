@@ -1,10 +1,10 @@
 """Interactive API verification script (never prints or saves tokens/passwords).
 
 Prompts for email and password in the terminal using getpass, logs in against
-the running FastAPI server, independently recomputes climatology normal, rain
-departure %, SPI-3 (both 2025-09 and 2025-12), and rule triggers directly from
-data/raw/power/*.csv, compares them with API responses, and saves
-docs/verification.md.
+the running FastAPI server, independently recomputes climatology normal (Jan),
+rain departure % (2026-01 forecast from 2025-12 data), SPI-3 (2025-12 -> 2026-03),
+and rule triggers directly from data/raw/power/*.csv, compares them with API
+responses, and saves docs/verification.md.
 """
 
 from __future__ import annotations
@@ -35,8 +35,9 @@ DISTRICTS = [
     ("Coimbatore", "TN-04", "coimbatore"),
     ("Erode", "TN-08", "erode"),
 ]
-TARGET_RAIN_MONTH = "2025-12"
-DROUGHT_DATES = ("2025-09", "2025-12")
+TARGET_RAIN_MONTH = "2026-01"
+TARGET_RAIN_CAL_MONTH = 1
+DROUGHT_AS_OF = "2025-12"
 EPS = 1e-6
 
 
@@ -109,7 +110,6 @@ def main() -> int:
         print(f"ERROR: Could not connect to {API_BASE_URL}: {exc}", file=sys.stderr)
         return 1
     finally:
-        # Clear password reference immediately
         password = ""
 
     if login_resp.status_code != 200:
@@ -124,13 +124,12 @@ def main() -> int:
 
     rows_md: list[str] = []
     mismatches: list[str] = []
-    as_of_notes: list[str] = []
 
     try:
         for name, did, slug in DISTRICTS:
             monthly = load_raw_monthly(slug)
 
-            # 1. Rainfall API vs recomputed normal & departure %
+            # 1. Rainfall API (data through 2025-12, forecast 2026-01) vs recomputed Jan normal & departure %
             r_rain = session.post(
                 f"{API_BASE_URL}/api/v1/predict/rainfall",
                 json={"district_id": did, "target_month": TARGET_RAIN_MONTH},
@@ -143,47 +142,46 @@ def main() -> int:
             api_pred = float(rain["value"])
             api_norm = rain["details"]["district_normal_mm"]
             api_dep = rain["details"]["departure_pct"]
-            rec_norm = round(recompute_climatology_normal(monthly, 12), 2)
-            rec_dep = round(((api_pred - recompute_climatology_normal(monthly, 12)) / recompute_climatology_normal(monthly, 12)) * 100.0, 2)
+            raw_norm = recompute_climatology_normal(monthly, TARGET_RAIN_CAL_MONTH)
+            rec_norm = round(raw_norm, 2)
+            rec_dep = round(((api_pred - raw_norm) / raw_norm) * 100.0, 2)
 
             m_norm = _match(api_norm, rec_norm, tol=0.02)
             m_dep = _match(api_dep, rec_dep, tol=0.05)
             rows_md.append(
-                f"| {name} (`{did}`) | Dec climatology normal (mm) | `{api_norm}` | `{rec_norm}` | {m_norm} | data=`{rain['data_date']}`, target=`{rain['target_date']}` |"
+                f"| {name} (`{did}`) | Jan climatology normal (mm) | `{api_norm}` | `{rec_norm}` | {m_norm} | data=`{rain['data_date']}`, target=`{rain['target_date']}` (no observed value yet) |"
             )
             rows_md.append(
                 f"| {name} (`{did}`) | Rain departure (%) | `{api_dep}` | `{rec_dep}` | {m_dep} | pred=`{api_pred}` mm |"
             )
             if m_norm == "No":
-                mismatches.append(f"{name}: climatology normal API={api_norm} vs recomputed={rec_norm}")
+                mismatches.append(f"{name}: Jan climatology normal API={api_norm} vs recomputed={rec_norm}")
             if m_dep == "No":
                 mismatches.append(f"{name}: rain departure % API={api_dep} vs recomputed={rec_dep}")
 
-            # 2. Drought API vs recomputed SPI-3 for BOTH 2025-09 and 2025-12
-            drought_by_date = {}
-            for as_of in DROUGHT_DATES:
-                r_dr = session.post(
-                    f"{API_BASE_URL}/api/v1/predict/drought",
-                    json={"district_id": did, "as_of": as_of},
-                    headers=headers,
-                    timeout=30,
-                )
-                r_dr.raise_for_status()
-                dr = r_dr.json()
-                drought_by_date[as_of] = dr
+            # 2. Drought API (data through 2025-12, forecast 2026-03) vs recomputed SPI-3
+            r_dr = session.post(
+                f"{API_BASE_URL}/api/v1/predict/drought",
+                json={"district_id": did, "as_of": DROUGHT_AS_OF},
+                headers=headers,
+                timeout=30,
+            )
+            r_dr.raise_for_status()
+            dr = r_dr.json()
 
-                rec_spi = round(recompute_spi3(monthly, as_of), 3)
-                rec_cls = spi3_class(recompute_spi3(monthly, as_of))
-                api_spi = dr["details"]["current_spi3"]
-                api_cls = dr["details"]["current_class"]
-                m_spi = _match(api_spi, rec_spi, tol=0.002)
-                m_cls = _match(api_cls, rec_cls)
+            raw_spi = recompute_spi3(monthly, DROUGHT_AS_OF)
+            rec_spi = round(raw_spi, 3)
+            rec_cls = spi3_class(raw_spi)
+            api_spi = dr["details"]["current_spi3"]
+            api_cls = dr["details"]["current_class"]
+            m_spi = _match(api_spi, rec_spi, tol=0.002)
+            m_cls = _match(api_cls, rec_cls)
 
-                rows_md.append(
-                    f"| {name} (`{did}`) | SPI-3 (`as_of={as_of}`) | `{api_spi}` (`{api_cls}`) | `{rec_spi}` (`{rec_cls}`) | {m_spi} / {m_cls} | data=`{dr['data_date']}`, target=`{dr['target_date']}` |"
-                )
-                if m_spi == "No" or m_cls == "No":
-                    mismatches.append(f"{name} ({as_of}): SPI-3 API={api_spi}/{api_cls} vs recomputed={rec_spi}/{rec_cls}")
+            rows_md.append(
+                f"| {name} (`{did}`) | SPI-3 (`as_of={DROUGHT_AS_OF}`) | `{api_spi}` (`{api_cls}`) | `{rec_spi}` (`{rec_cls}`) | {m_spi} / {m_cls} | data=`{dr['data_date']}`, target=`{dr['target_date']}` (no observed value yet) |"
+            )
+            if m_spi == "No" or m_cls == "No":
+                mismatches.append(f"{name} ({DROUGHT_AS_OF}): SPI-3 API={api_spi}/{api_cls} vs recomputed={rec_spi}/{rec_cls}")
 
             # 3. Recommendations API vs independent rule engine evaluation
             r_rec = session.get(
@@ -209,21 +207,11 @@ def main() -> int:
             recomputed_rules = sorted([c["rule_id"] for c in recommend(independent_ctx)])
             m_rules = "Yes" if api_rules == recomputed_rules else "No"
             rows_md.append(
-                f"| {name} (`{did}`) | Rule triggers | `{api_rules}` | `{recomputed_rules}` | {m_rules} | drought_used=`{ctx_used.get('drought')}` |"
+                f"| {name} (`{did}`) | Rule triggers | `{api_rules}` | `{recomputed_rules}` | {m_rules} | drought_used=`{ctx_used.get('drought')}`, rain_dep=`{ctx_used.get('rain_departure_pct')}` |"
             )
             if m_rules == "No":
                 mismatches.append(f"{name}: rule triggers API={api_rules} vs recomputed={recomputed_rules}")
 
-            # Check which as_of month matches the drought prediction used in recommendations
-            d_sep = drought_by_date["2025-09"]["value"]
-            d_dec = drought_by_date["2025-12"]["value"]
-            as_of_notes.append(
-                f"- {name}: `Overview`/`Drought` pages pass `as_of=2025-09` (pred=`{d_sep}`, target=`2025-12`); "
-                f"`get_recommendations()` uses `valid['month'].max()` = `2025-12` (pred=`{d_dec}`, target=`2026-03`); "
-                f"recommendations endpoint used drought=`{ctx_used.get('drought')}`."
-            )
-
-        # 4. Authority/Admin checks (if permitted)
         extra_section = []
         if user_role in ("Water Authority", "Admin"):
             r_av = session.post(
@@ -253,7 +241,6 @@ def main() -> int:
                 f"- Availability & Demand skipped (role `{user_role}` does not have Water Authority/Admin access)."
             )
     finally:
-        # Best-effort logout and clear token variables
         try:
             session.post(
                 f"{API_BASE_URL}/api/v1/auth/logout",
@@ -282,12 +269,11 @@ def main() -> int:
         "|---|---|---|---|---|---|",
         *rows_md,
         "",
-        "## Drought `as_of` Date Check (App vs Data End Date)",
+        "## Default Forecast Dates (Aligned Across App)",
         "",
-        "- `data/raw/power/*.csv` and `data/processed/m2_drought.parquet` run through **`2025-12`**.",
-        "- **`frontend/pages/02_Overview.py`** and **`frontend/pages/04_Drought.py`** intentionally cap `as_of` at **`2025-09`** (so `target_date = 2025-12`, matching the last month inside the 2025 dataset).",
-        "- **`backend/app/services/prediction.py` (`get_recommendations`)** selects `valid['month'].max()` where `spi_3` is non-null, which is **`2025-12`** (forecasting `target_date = 2026-03`).",
-        *as_of_notes,
+        "- **Rainfall**: data through **`2025-12`**, forecasting **`2026-01`** (no observed value yet).",
+        "- **Drought (experimental)**: data through **`2025-12`**, forecasting **`2026-03`** (no observed value yet).",
+        "- **Recommendations**: uses the same latest climate defaults (`2026-01` rainfall forecast and `2026-03` drought forecast from `2025-12` data).",
         "",
         "## Additional Module Checks (Availability & Demand)",
         "",
