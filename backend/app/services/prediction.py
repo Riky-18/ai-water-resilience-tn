@@ -191,9 +191,8 @@ class ModelService:
         latest_obs = self.get_freshness()["latest_complete_month"]
         is_future = target_ym > latest_obs
         note = (
-            "EXPERIMENTAL: Meteorological SPI-3 drought risk only (not an official declaration). "
-            "On 2020-2025 test data macro F1 was below persistence (0.3216 vs 0.3537), though "
-            "High-drought recall improved (0.1765 vs 0.0000)."
+            "Experimental - low reliability: in 2020-2025 tests only 9 of 364 High alerts were correct. "
+            "Meteorological SPI-3 drought risk only (not an official declaration)."
         )
         if is_future:
             note = f"Forecast — no observed value yet for {target_ym}. " + note
@@ -450,9 +449,9 @@ class ModelService:
             m2_df = self._get_m2()
             valid = m2_df[(m2_df["district_id"] == district_id) & m2_df["spi_3"].notna()]
             if not valid.empty:
-                as_of = valid["month"].max().strftime("%Y-%m")
-                drought_res = self.predict_drought(district_id, as_of)
-                drought_cls = drought_res["value"]
+                latest_row = valid.sort_values("month").iloc[-1]
+                # Use CURRENT observed SPI-3 class from data, NOT the low-reliability ML forecast
+                drought_cls = None if pd.isna(latest_row["spi3_class"]) else str(latest_row["spi3_class"])
         except NotFoundDomainError:
             drought_cls = None
 
@@ -481,6 +480,7 @@ class ModelService:
             "context_used": {
                 "rain_departure_pct": rain_dep,
                 "drought": drought_cls,
+                "drought_source": "current observed SPI-3 class (not ML forecast)",
                 "storage_pct": storage_pct,
                 "demand_change_pct": demand_chg,
                 "gw_category": gw_category,

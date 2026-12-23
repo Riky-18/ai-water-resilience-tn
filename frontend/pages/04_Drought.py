@@ -43,7 +43,7 @@ district = district_map[selected_label]
 months = [m.strftime("%Y-%m") for m in pd.date_range("2020-01-01", f"{latest_obs}-01", freq="MS")]
 as_of = c2.selectbox("Based on Data Through (predicts 3 months ahead)", months, index=len(months) - 1)
 
-if st.button("Generate Drought Risk Outlook", type="primary"):
+if st.button("Load SPI-3 Status & Forecast", type="primary"):
     try:
         res = api_request(
             "POST",
@@ -53,22 +53,36 @@ if st.button("Generate Drought Risk Outlook", type="primary"):
         cls_val = res["value"]
         is_future = res["target_date"] > latest_obs
         cur_cls = res["details"].get("current_class") or "Not available (N/A)"
+        cur_spi3 = res["details"].get("current_spi3")
 
-        m1, m2, m3 = st.columns(3)
-        m1.metric(f"Projected Risk ({res['target_date']})", cls_val)
+        st.subheader(f"Current SPI-3 Status (Observed Data: {res['data_date']})")
+        m1, m2 = st.columns(2)
+        m1.metric(f"Current Drought Class ({res['data_date']})", cur_cls)
         m1.markdown(
-            badge_html(f"{cls_val} risk", cls_val.lower())
-            + " "
-            + badge_html("Experimental", "warning"),
+            badge_html(f"{cur_cls} (observed SPI-3)", cur_cls.lower() if cur_cls in ("Low", "Medium", "High") else "info"),
             unsafe_allow_html=True,
         )
-        m2.metric(f"Current SPI-3 ({res['data_date']})", fmt_val(res["details"].get("current_spi3"), "", digits=3))
-        m3.metric(f"Current Risk ({res['data_date']})", cur_cls)
+        m2.metric(f"Current SPI-3 Value ({res['data_date']})", fmt_val(cur_spi3, "", digits=3))
+        st.caption("Recommendations use this **current observed SPI-3 class**, not the experimental model forecast below.")
+
+        st.divider()
+        st.subheader(f"Secondary: 3-Month Model Forecast ({res['target_date']})")
+        st.warning(
+            "**Experimental - low reliability: in 2020-2025 tests only 9 of 364 High alerts were correct.**"
+        )
         if is_future:
             st.info(
                 f"**Forecast — no observed value yet:** `{res['target_date']}` is beyond the latest complete "
                 f"climate record (`{latest_obs}`)."
             )
+        f1, f2 = st.columns([1, 2])
+        f1.metric(f"Model Forecast ({res['target_date']})", cls_val)
+        f1.markdown(
+            badge_html(f"{cls_val} (forecast)", cls_val.lower())
+            + " "
+            + badge_html("Experimental", "warning"),
+            unsafe_allow_html=True,
+        )
         render_forecast_metadata(res, is_future_forecast=is_future)
 
         probs = res["details"].get("probabilities", {})
@@ -85,8 +99,8 @@ if st.button("Generate Drought Risk Outlook", type="primary"):
             )
             style_chart(
                 fig_p,
-                title=f"Model Probabilities for {res['target_date']}"
-                + (" (Forecast — no observed value yet)" if is_future else ""),
+                title=f"Model Probabilities for {res['target_date']} (Experimental)"
+                + (" — no observed value yet" if is_future else ""),
                 xaxis_title="Drought Risk Class",
                 yaxis_title="Probability",
                 height=340,

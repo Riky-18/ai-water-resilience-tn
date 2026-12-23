@@ -63,17 +63,20 @@ try:
         "/api/v1/predict/drought",
         json_body={"district_id": district["id"], "as_of": latest_obs},
     )
-    cls_val = drought["value"]
+    cur_cls = drought["details"].get("current_class") or "Not available (N/A)"
+    cur_spi3 = drought["details"].get("current_spi3")
+    pred_cls = drought["value"]
     is_future = drought["target_date"] > latest_obs
-    col2.metric(f"Drought Risk ({drought['target_date']})", cls_val)
+    col2.metric(f"Current SPI-3 Status ({drought['data_date']})", cur_cls)
     col2.markdown(
-        badge_html(f"{cls_val} risk", cls_val.lower())
-        + " "
-        + badge_html("Experimental", "warning")
-        + (" " + badge_html("Forecast — no observed value yet", "info") if is_future else ""),
+        badge_html(f"{cur_cls} (observed SPI-3: {fmt_val(cur_spi3, '', digits=3)})", cur_cls.lower() if cur_cls in ("Low", "Medium", "High") else "info"),
         unsafe_allow_html=True,
     )
-    col2.caption(f"Based on data through {drought['data_date']} · 3 months ahead")
+    col2.caption(
+        f"Secondary model forecast ({drought['target_date']}): **{pred_cls}**"
+        + (" (no observed value yet)" if is_future else "")
+        + " — *Experimental - low reliability: in 2020-2025 tests only 9 of 364 High alerts were correct.*"
+    )
 except APIError as exc:
     col2.warning(f"Drought outlook unavailable: {exc.message}")
 

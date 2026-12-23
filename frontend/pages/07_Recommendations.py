@@ -45,9 +45,10 @@ if st.button("Get Recommendations", type="primary"):
         ctx = res["context_used"]
         mcols = st.columns(4)
         mcols[0].metric("Rain vs Normal", fmt_val(ctx.get("rain_departure_pct"), "%", digits=1))
-        mcols[1].metric("Drought Risk (Experimental)", ctx.get("drought") or "Not available (N/A)")
+        mcols[1].metric("Current SPI-3 Class (observed)", ctx.get("drought") or "Not available (N/A)")
         mcols[2].metric("Reservoir Storage %", fmt_val(ctx.get("storage_pct"), "%", digits=1))
         mcols[3].metric("Local Demand Change", fmt_val(ctx.get("demand_change_pct"), "%", digits=1))
+        st.caption("Rules use the **current observed SPI-3 class** (not the experimental drought model forecast).")
         if ctx.get("missing_inputs"):
             st.info(
                 "Some inputs are missing and were **not replaced with zero**: "
